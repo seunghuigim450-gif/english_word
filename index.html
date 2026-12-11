@@ -228,7 +228,7 @@ document.addEventListener("compositionstart",e=>{e.target._c=true},true);
 document.addEventListener("compositionend",e=>{e.target._c=false},true);
 const commit=(el,fn)=>{el.blur();let n=0;const go=()=>{if(el._c&&n++<15){setTimeout(go,20);return}fn()};setTimeout(go,30)};
 const HAN=/[\u3131-\u318e\uac00-\ud7a3]/;
-let LK=null;
+let LK=null,ADDING=false;
 const lk=(el,s)=>{const c=(s||"").slice(-1);if(!HAN.test(c)){LK=null;return}
   const L=LK={el,c,typed:false,orig:el.value,until:Date.now()+400};
   [40,100,180,300].forEach(ms=>setTimeout(()=>{if(LK===L&&!L.typed&&el.value!==L.orig&&el.value===L.c){el.value=L.orig;el.dispatchEvent(new Event("input"))}},ms))};
@@ -237,8 +237,8 @@ document.addEventListener("input",e=>{if(LK&&e.target===LK.el&&!LK.typed&&Date.n
 const isEnter=e=>e.key==="Enter"||e.code==="Enter"||e.code==="NumpadEnter";
 const PLUS=/[+＋]/,PLUSG=/[+＋]/g;
 document.addEventListener("keydown",e=>{
-  if(mode!=="teacher"||e.isComposing||(e.key!=="+"&&e.key!=="＋"))return;
-  const a=document.activeElement;if(a&&(a.tagName==="INPUT"||a.tagName==="TEXTAREA"))return;
+  if(e.defaultPrevented||mode!=="teacher"||e.isComposing||(e.key!=="+"&&e.key!=="＋"))return;
+  const a=e.target;if(a&&(a.tagName==="INPUT"||a.tagName==="TEXTAREA"))return;
   e.preventDefault();words.push(blank());save();render(words.length-1);
 });
 
@@ -351,7 +351,7 @@ function trow(i,rows){
     ic("▲","위로",()=>{if(i>0)move(i,i-1)}),
     ic("▼","아래로",()=>{if(i<words.length-1)move(i,i+1)}),
     ic("＋","아래에 단어 추가",()=>{words.splice(i+1,0,blank());save();render(i+1)}),del);
-  const addBelow=x=>commit(x,()=>{words.splice(i+1,0,blank());save();render(i+1)});
+  const addBelow=x=>{if(ADDING)return;ADDING=true;commit(x,()=>{ADDING=false;words.splice(i+1,0,blank());save();render(i+1)})};
   const focusRow=(j,k,from)=>{const rr=rows[j];if(!rr)return;const x=rr.querySelectorAll("input")[k];if(!x)return;lk(x,from);x.focus();rr.scrollIntoView({block:"nearest"})};
   const fld=(val,ph,fn,kind)=>{
     const x=h("input");x.value=val;x.placeholder=ph;x.setAttribute("aria-label",ph);
