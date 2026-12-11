@@ -1,13 +1,13 @@
 {
-  "name": "여T 코드 암기장",
-  "short_name": "코드 암기",
-  "start_url": "./",
+  "name": "단어 시험",
+  "short_name": "단어 시험",
+  "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#1e1f22",
-  "theme_color": "#18191b",
+  "background_color": "#ffffff",
+  "theme_color": "#4f46e5",
   "icons": [
-    {"src": "icon-180.png", "sizes": "180x180", "type": "image/png"},
+    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png"},
     {"src": "icon-512.png", "sizes": "512x512", "type": "image/png"}
   ]
 }
