@@ -223,6 +223,25 @@ const valid=w=>w.en.some(x=>x.trim())&&w.ko.some(x=>x.trim());
 const blank=()=>({en:[""],ko:[""],note:""});
 const key=()=>P.group+"-"+P.lang;
 
+/* ---- 한글 입력(IME) 안정화: 다음 칸으로 넘어갈 때 마지막 글자가 딸려가는 문제 방지 ---- */
+document.addEventListener("compositionstart",e=>{e.target._c=true},true);
+document.addEventListener("compositionend",e=>{e.target._c=false},true);
+const commit=(el,fn)=>{el.blur();let n=0;const go=()=>{if(el._c&&n++<15){setTimeout(go,20);return}fn()};setTimeout(go,30)};
+const HAN=/[\u3131-\u318e\uac00-\ud7a3]/;
+let LK=null;
+const lk=(el,s)=>{const c=(s||"").slice(-1);if(!HAN.test(c)){LK=null;return}
+  const L=LK={el,c,typed:false,orig:el.value,until:Date.now()+400};
+  [40,100,180,300].forEach(ms=>setTimeout(()=>{if(LK===L&&!L.typed&&el.value!==L.orig&&el.value===L.c){el.value=L.orig;el.dispatchEvent(new Event("input"))}},ms))};
+document.addEventListener("keydown",e=>{if(LK&&e.target===LK.el&&e.key!=="Enter"&&e.key!=="Shift")LK.typed=true},true);
+document.addEventListener("input",e=>{if(LK&&e.target===LK.el&&!LK.typed&&Date.now()<LK.until&&e.target.value===LK.c&&e.target.value!==LK.orig){e.stopImmediatePropagation();e.target.value=LK.orig}},true);
+const isEnter=e=>e.key==="Enter"||e.code==="Enter"||e.code==="NumpadEnter";
+const PLUS=/[+＋]/,PLUSG=/[+＋]/g;
+document.addEventListener("keydown",e=>{
+  if(mode!=="teacher"||e.isComposing||(e.key!=="+"&&e.key!=="＋"))return;
+  const a=document.activeElement;if(a&&(a.tagName==="INPUT"||a.tagName==="TEXTAREA"))return;
+  e.preventDefault();words.push(blank());save();render(words.length-1);
+});
+
 function open(fresh){
   if(P.sig!==sig()){P.sets={};P.sig=sig()}
   const k=key();
@@ -271,16 +290,21 @@ function renderStudent(){
       const mark=ok=>{row.classList.add(ok?"ok":"bad");no.textContent=ok?"✓":"✗";inp.readOnly=true;
         if(!ok)a.append(h("span","fix",lang==="ko"?w.ko.join(" / "):w.en.join(" = ")))};
       if(cur.st[wi]!==undefined)mark(cur.st[wi]);
-      inp.oninput=()=>{if(+inp.dataset.g>Date.now()){inp.value=inp.dataset.k||"";return}cur.ans[wi]=inp.value;saveP()};
+      inp.oninput=()=>{cur.ans[wi]=inp.value;saveP()};
+      inp.setAttribute("enterkeyhint","next");
       inp.onkeydown=e=>{
-        if(e.key!=="Enter"||e.isComposing||e.keyCode===229)return;
+        if(!isEnter(e))return;
         e.preventDefault();
-        const v=norm(inp.value);if(!v||inp.readOnly)return;
-        const ok=(lang==="ko"?w.ko:w.en).map(norm).includes(v);
-        const shown=inp.value;cur.ans[wi]=shown;cur.st[wi]=ok;saveP();mark(ok);upd();
-        const nx=inputs.find(x=>!x.readOnly);
-        if(nx){nx.dataset.k=nx.value;nx.dataset.g=Date.now()+250;nx.focus();
-          setTimeout(()=>{nx.value=nx.dataset.k;cur.ans[nx.dataset.wi]=nx.dataset.k;inp.value=shown;saveP()},260)}
+        const t=Date.now();if(t-(inp._e||0)<200)return;inp._e=t;
+        if(inp.readOnly)return;
+        commit(inp,()=>{
+          const shown=inp.value,v=norm(shown);
+          if(!v){inp.focus();return}
+          const ok=(lang==="ko"?w.ko:w.en).map(norm).includes(v);
+          cur.ans[wi]=shown;cur.st[wi]=ok;saveP();mark(ok);upd();
+          const nx=inputs.find(x=>!x.readOnly);
+          if(nx){lk(nx,shown);nx.focus()}
+        });
       };
       inputs.push(inp);a.append(inp);row.append(no,q,a);col.append(row);
     });
@@ -327,14 +351,35 @@ function trow(i,rows){
     ic("▲","위로",()=>{if(i>0)move(i,i-1)}),
     ic("▼","아래로",()=>{if(i<words.length-1)move(i,i+1)}),
     ic("＋","아래에 단어 추가",()=>{words.splice(i+1,0,blank());save();render(i+1)}),del);
-  const fld=(val,ph,fn)=>{const x=h("input");x.value=val;x.placeholder=ph;x.setAttribute("aria-label",ph);x.oninput=()=>{fn(x.value);save()};return x};
+  const addBelow=x=>commit(x,()=>{words.splice(i+1,0,blank());save();render(i+1)});
+  const focusRow=(j,k,from)=>{const rr=rows[j];if(!rr)return;const x=rr.querySelectorAll("input")[k];if(!x)return;lk(x,from);x.focus();rr.scrollIntoView({block:"nearest"})};
+  const fld=(val,ph,fn,kind)=>{
+    const x=h("input");x.value=val;x.placeholder=ph;x.setAttribute("aria-label",ph);
+    x.autocomplete="off";x.spellcheck=false;x.setAttribute("autocapitalize","none");x.setAttribute("autocorrect","off");x.setAttribute("enterkeyhint","next");
+    const sync=()=>{fn(x.value);save()};
+    const plus=()=>{x.value=x.value.replace(PLUSG,"");sync();addBelow(x)};
+    x.oninput=e=>{if(kind!=="note"&&!e.isComposing&&PLUS.test(x.value)){plus();return}sync()};
+    x.addEventListener("compositionend",()=>{if(kind!=="note"&&PLUS.test(x.value))plus()});
+    x.onkeydown=e=>{
+      if(kind!=="note"&&!e.isComposing&&(e.key==="+"||e.key==="＋")){e.preventDefault();addBelow(x);return}
+      if(!isEnter(e))return;
+      e.preventDefault();
+      const t=Date.now();if(t-(x._e||0)<200)return;x._e=t;
+      commit(x,()=>{
+        sync();
+        if(kind==="en"){focusRow(i,1,x.value);return}
+        if(i+1<words.length){focusRow(i+1,0,x.value);return}
+        if(valid(words[i])){words.push(blank());save();render(words.length-1)}
+      });
+    };
+    return x};
   const tf=h("div","tf");
-  tf.append(fld(w.en.join(" = "),"영어",v=>w.en=split(v,"=")),fld(w.ko.join(" / "),"한국어 뜻",v=>w.ko=split(v,"/")),fld(w.note,"메모",v=>w.note=v.trim()));
+  tf.append(fld(w.en.join(" = "),"영어",v=>w.en=split(v,"="),"en"),fld(w.ko.join(" / "),"한국어 뜻",v=>w.ko=split(v,"/"),"ko"),fld(w.note,"메모",v=>w.note=v.trim(),"note"));
   r.append(tb,tf);return r;
 }
 function renderTeacher(fi){
   const top=h("section","bar");
-  top.append(h("span","lbl","영어 동의어는 =, 한국어 뜻이 여러 개면 /로 구분하고, 이어지는 내용은 메모에 적어요. 50개마다 그룹이 바뀌어요."),
+  top.append(h("span","lbl","영어 동의어는 =, 한국어 뜻이 여러 개면 /로 구분하고, 이어지는 내용은 메모에 적어요. 50개마다 그룹이 바뀌어요. 단축키: 영어·한국어 칸에서 +를 누르면 아래에 새 단어가 생기고, Enter로 영어 → 한국어 → 다음 단어로 넘어가요."),
     btn("단어 추가",()=>{words.push(blank());save();render(words.length-1)},"pri"),
     armBtn("기본 단어로 되돌리기","정말 되돌릴까요?",()=>{words=parse(RAW);save();render()}));
   app.append(top);
