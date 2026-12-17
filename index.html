@@ -181,6 +181,22 @@ const key=()=>P.group+"-"+P.lang;
 const isEnter=e=>e.key==="Enter"||e.code==="Enter"||e.code==="NumpadEnter";
 const noAuto=x=>{x.autocomplete="off";x.spellcheck=false;x.setAttribute("autocapitalize","none");x.setAttribute("autocorrect","off");x.setAttribute("enterkeyhint","next")};
 
+/* 한글 끝 글자가 다음 칸(다음 답)에 딸려오는 것 막기:
+   새 칸에서 처음 들어온 글자가 방금 그 글자(완성된 한글)면 지워요. 직접 치면 첫 입력은 자음 하나라서 걸리지 않아요 */
+let tail="",guard=null;
+const textBox=x=>x&&(x.tagName==="TEXTAREA"||(x.tagName==="INPUT"&&x.type==="text"));
+const arm=x=>{guard=/^[가-힣]$/.test(tail)?{x,base:x.value,ch:tail}:null};
+document.addEventListener("focusout",e=>{if(textBox(e.target)){tail=e.target.value.slice(-1);guard=null}},true);
+document.addEventListener("focusin",e=>{if(textBox(e.target))arm(e.target)},true);
+document.addEventListener("input",e=>{
+  const g=guard,x=e.target;if(!g||g.x!==x)return;guard=null;
+  if(e.inputType==="insertFromPaste")return;
+  const v=x.value,len=v.length-g.base.length;if(len<1)return;
+  let i=0;while(i<g.base.length&&v[i]===g.base[i])i++;
+  if(v[i]!==g.ch)return;
+  x.value=v.slice(0,i)+v.slice(i+1);x.setSelectionRange(i+len-1,i+len-1);
+},true);
+
 /* Enter: 한글 조합이 끝날 틈을 잠깐 준 뒤 실행 */
 function onEnter(x,fn){
   let last=0;
@@ -268,6 +284,7 @@ function renderStudent(){
     fb.textContent=ok?`⭕ 정답!  ${pair}`:`❌ ${pair}\n내가 쓴 답: ${shown}`;fb.className="fb "+(ok?"ok":"bad");
     act=nextId(id);if(act===undefined)act=null;
     show(true);
+    if(act!=null){inp.blur();tail=shown.slice(-1);inp.focus();arm(inp)}
   };
   onEnter(inp,submit);form.onsubmit=e=>{e.preventDefault();submit()};
   app.append(card,sheet);
@@ -342,7 +359,7 @@ function gridCard(){
         x.oninput=()=>{
           if(col<2&&PLUS.test(x.value)){d[r][col]=x.value.replace(PLUSG,"");x.blur();addRow(r+1,0);return}
           d[r][col]=x.value;keep()};
-        onEnter(x,()=>{if(col<2)focus(r,col+1);else if(r+1<d.length)focus(r+1,0);else addRow(r+1,0)});
+        onEnter(x,()=>{if(r+1<d.length)focus(r+1,col);else addRow(r+1,col)});
         x.addEventListener("keydown",e=>{
           const k=e.code&&e.code.startsWith("Arrow")?e.code:e.key,n=x.value.length;let to=null;
           if(k==="ArrowUp")to=[r-1,col];
@@ -377,7 +394,7 @@ function gridCard(){
     words.push(...n);d=Array.from({length:5},()=>["","",""]);keep();save();render();
   };
   const rw=h("div","rw");rw.append(btn("줄 추가",()=>addRow(d.length,0)),btn("추가하기",add,"pri"));
-  c.append(h("div","gh jua","📝 여러 단어 한 번에 넣기"),h("div","lbl","Enter: 다음 칸 · 방향키: 칸 이동 · 영어/뜻 칸에서 +: 새 줄"),wrap,rw,msg);
+  c.append(h("div","gh jua","📝 여러 단어 한 번에 넣기"),h("div","lbl","Enter: 아래 칸 · 방향키: 칸 이동 · 영어/뜻 칸에서 +: 새 줄"),wrap,rw,msg);
   return c;
 }
 function linkCard(){
