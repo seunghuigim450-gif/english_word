@@ -26,7 +26,7 @@ header.top .in{max-width:1100px;margin:0 auto;display:flex;flex-wrap:wrap;align-
 .logo{font-size:34px;line-height:1}
 h1{margin:0;font-size:1.45rem;color:var(--p800)}
 .sub{font-size:.8rem;color:var(--ink2)}
-#slot{margin-left:auto}
+#slot{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.btn:disabled{opacity:.4;cursor:default}
 button,input,textarea{font:inherit}
 button{cursor:pointer;color:inherit}
 input,textarea{color:var(--ink);-webkit-text-fill-color:currentColor;opacity:1}
@@ -108,7 +108,8 @@ table.g{width:100%;border-collapse:collapse;table-layout:fixed}
 <main id="app"></main>
 </div>
 <script>
-const KEY="vocab_words_v3",PK="vocab_progress_v4",DK="vocab_draft_v1",SIZE=50;
+const KEY="vocab_words_v3",PK="vocab_progress_v4",DK="vocab_draft_v1",SK="vocab_size_v1";
+let SIZE=50;try{const n=parseInt(localStorage.getItem(SK),10);if(n>=1&&n<=1000)SIZE=n}catch(e){}
 const rid=()=>Math.random().toString(36).slice(2,8);
 
 /* ---- 한글 자모 바로잡기 ----
@@ -162,7 +163,9 @@ let words=null;
 try{const s=JSON.parse(localStorage.getItem(KEY));if(Array.isArray(s)&&s.length)words=s.map(norm1)}catch(e){}
 if(!words)try{const o=JSON.parse(localStorage.getItem("vocab_words_v2"));if(Array.isArray(o)){words=[];o.forEach(w=>{if(typeof w.en!=="string")return;words.push(norm1(w));
   [["syn","유"],["ant","반"],["ext","추"]].forEach(([k,t])=>(w[k]||[]).forEach(x=>words.push(norm1({en:x,ko:k==="syn"?w.ko:[""],note:t+" "+fl(x)}))))})}}catch(e){}
-if(!words||!words.length)words=DEFAULTS.map(([en,ko,note])=>norm1({en,ko,note}));
+let cleared=false;try{if(localStorage.getItem("vocab_defaults_v2")!=="1"){localStorage.removeItem("vocab_cleared");localStorage.setItem("vocab_defaults_v2","1")}cleared=!!localStorage.getItem("vocab_cleared")}catch(e){}
+if((!words||!words.some(w=>w.en.trim()&&w.ko.some(x=>x.trim())))&&!cleared)words=DEFAULTS.map(([en,ko,note])=>norm1({en,ko,note}));
+if(!words||!words.length)words=[blank()];
 const localSave=()=>{try{localStorage.setItem(KEY,JSON.stringify(words))}catch(e){}};
 localSave();
 try{["vocab_words_v1","vocab_words_v2","vocab_progress_v1","vocab_progress_v2","vocab_progress_v3","vocab_api_key","vocab_sync_v1"].forEach(k=>localStorage.removeItem(k))}catch(e){}
@@ -185,7 +188,7 @@ async function loadLink(){
     const list=JSON.parse(new TextDecoder().decode(u)).map(([en,ko,note])=>norm1({en,ko,note}));
     const mine=words.filter(valid);
     const same=JSON.stringify(mine.map(w=>[w.en,w.ko,w.note]))===JSON.stringify(list.map(w=>[w.en,w.ko,w.note]));
-    if(list.length&&!same&&(!mine.length||confirm(`링크의 단어 ${list.length}개를 불러올까요?\n지금 저장된 단어 ${mine.length}개는 지워져요.`))){words=list;P.sets={};P.group=0;save();saveP()}
+    if(list.length&&!same&&(!mine.length||confirm(`링크의 단어 ${list.length}개를 불러올까요?\n지금 저장된 단어 ${mine.length}개는 지워져요.`))){pushH();words=list;P.sets={};P.group=0;save();saveP()}
   }catch(e){alert("링크를 읽지 못했어요. 주소 전체를 다시 복사해 주세요.")}
   history.replaceState(history.state,"",location.pathname+location.search);
 }
@@ -200,6 +203,19 @@ if(!P||typeof P!=="object")P={};
 P.sets=P.sets||{};P.group=P.group|0;P.lang=P.lang||"ko";P.shuf=!!P.shuf;
 const saveP=()=>{try{localStorage.setItem(PK,JSON.stringify(P))}catch(e){}flash()};
 let mode="student",cur=null,dragI=-1,act=null;
+/* ---- 되돌리기: 방금 한 행동을 취소해요 (앱을 닫으면 기록은 사라져요) ---- */
+const H=[];let editSnap=null,undoBtn=null;
+const clearedNow=()=>{try{return localStorage.getItem("vocab_cleared")?1:0}catch(e){return 0}};
+const snap=()=>JSON.stringify({w:words,s:P.sets,c:clearedNow(),z:SIZE});
+const pushH=(x)=>{x=x||snap();if(H[H.length-1]!==x){H.push(x);if(H.length>50)H.shift()}if(undoBtn)undoBtn.disabled=!H.length};
+function undo(){
+  const x=H.pop();if(!x)return;
+  const o=JSON.parse(x);words=o.w.map(norm1);if(!words.length)words=[blank()];P.sets=o.s||{};if(o.z>=1){SIZE=o.z;try{localStorage.setItem(SK,String(SIZE))}catch(e){}}P.group=Math.min(P.group,Math.max(0,Math.ceil(words.length/SIZE)-1));
+  try{o.c?localStorage.setItem("vocab_cleared","1"):localStorage.removeItem("vocab_cleared")}catch(e){}
+  act=null;save();saveP();mode==="student"?open():render();
+}
+document.addEventListener("focusin",e=>{if(mode==="teacher"&&textBox(e.target))editSnap=snap()},true);
+document.addEventListener("focusout",e=>{if(editSnap&&textBox(e.target)){const a=editSnap;editSnap=null;setTimeout(()=>{if(snap()!==a)pushH(a)},0)}},true);
 const app=document.getElementById("app"),slot=document.getElementById("slot");
 const h=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 const btn=(x,fn,c)=>{const b=h("button","btn"+(c?" "+c:""),x);b.type="button";b.onclick=fn;return b};
@@ -365,7 +381,7 @@ const PLUS=/[+＋]/,PLUSG=/[+＋]/g;
 document.addEventListener("keydown",e=>{
   if(e.defaultPrevented||mode!=="teacher"||e.isComposing||(e.key!=="+"&&e.key!=="＋"))return;
   const a=e.target;if(a&&(a.tagName==="INPUT"||a.tagName==="TEXTAREA"))return;
-  e.preventDefault();words.push(blank());save();render(words.length-1);
+  e.preventDefault();pushH();words.push(blank());save();render(words.length-1);
 });
 
 function open(fresh){
@@ -375,10 +391,24 @@ function open(fresh){
   else{const keep=s.order.filter(id=>ids.includes(id));s.order=s.sub?keep:keep.concat(ids.filter(id=>!keep.includes(id)))}
   saveP();cur=s;render();
 }
+function setSize(n){
+  n=Math.round(Number(n));if(!(n>=1))return;n=Math.min(n,1000);if(n===SIZE)return;
+  pushH();SIZE=n;try{localStorage.setItem(SK,String(n))}catch(e){}
+  P.sets={};P.group=0;act=null;saveP();mode==="student"?open():render();
+}
+const sizeCtl=()=>{
+  const d=h("span","lbl"),i=h("input");i.type="number";i.min=1;i.max=1000;i.value=SIZE;i.inputMode="numeric";
+  i.style.cssText="width:4.5em;border:2px solid var(--edge);border-radius:12px;padding:3px 8px;background:var(--p50);margin:0 4px";
+  i.setAttribute("aria-label","한 그룹에 들어갈 단어 수");
+  i.onchange=()=>{i.value>=1?setSize(i.value):i.value=SIZE};
+  i.onkeydown=e=>{if(isEnter(e)){e.preventDefault();i.blur()}};
+  d.append("한 그룹",i,"개씩");return d;
+};
 function setMode(m){mode=m;m==="student"?open():render()}
 function render(fi){
   if(textBox(document.activeElement))document.activeElement.blur();
-  slot.replaceChildren(seg([["student","학생"],["key","정답지"],["teacher","선생님"]],mode,setMode));
+  const ub=undoBtn=btn("↩ 되돌리기",undo);ub.disabled=!H.length;ub.title="방금 한 행동 취소";
+  slot.replaceChildren(ub,seg([["student","학생"],["key","정답지"],["teacher","선생님"]],mode,setMode));
   app.replaceChildren();M=autoHints();
   mode==="student"?renderStudent():mode==="key"?renderKey():renderTeacher(fi);
 }
@@ -388,13 +418,13 @@ function renderStudent(){
   if(P.group>=n){P.group=0;open();return}
   const bar=h("section","bar");
   bar.append(h("span","lbl","그룹"),seg(Array.from({length:n},(_,g)=>[g,`${g+1} (${g*SIZE+1}–${Math.min(words.length,g*SIZE+SIZE)})`]),P.group,g=>{P.group=g;act=null;saveP();open()}));
-  bar.append(h("span","lbl","입력할 언어"),seg([["ko","한국어"],["en","영어"]],P.lang,l=>{P.lang=l;act=null;saveP();open()}));
+  bar.append(h("span","lbl","입력할 언어"),seg([["ko","한국어"],["en","영어"]],P.lang,l=>{P.lang=l;act=null;saveP();open()}),sizeCtl());
   const lab=h("label","lbl"),cb=h("input");cb.type="checkbox";cb.checked=P.shuf;cb.onchange=()=>{P.shuf=cb.checked;saveP();open(true)};lab.append(cb," 섞기");
   const sc=h("p","score"),map=new Map(words.map(w=>[w.id,w])),order=cur.order.filter(id=>map.has(id)),lang=P.lang;
   const un=id=>cur.st[id]===undefined;
-  bar.append(lab,btn("처음부터 다시",()=>open(true)),btn("틀린 것만 다시",()=>{
+  bar.append(lab,btn("처음부터 다시",()=>{pushH();open(true)}),btn("틀린 것만 다시",()=>{
     const w=order.filter(id=>cur.st[id]===false);
-    if(w.length){P.sets[key()]={order:w,ans:{},st:{},sub:true};act=null;saveP();cur=P.sets[key()];render()}
+    if(w.length){pushH();P.sets[key()]={order:w,ans:{},st:{},sub:true};act=null;saveP();cur=P.sets[key()];render()}
   }));
   app.append(bar,sc);
   if(!order.length){app.append(h("div","empty","아직 풀 단어가 없어요 🌱 선생님 모드에서 단어를 넣어 주세요!"));return}
@@ -442,7 +472,7 @@ function renderStudent(){
     const w=map.get(act),shown=fixKo(inp.value),v=norm(shown);
     if(!v)return;
     const ok=(lang==="ko"?w.ko:[w.en]).map(norm).includes(v),id=act;
-    inp.blur();cur.ans[id]=shown;cur.st[id]=ok;saveP();paint(id);upd();
+    pushH();inp.blur();cur.ans[id]=shown;cur.st[id]=ok;saveP();paint(id);upd();
     const pair=w.en+" = "+w.ko.join(" / ");
     fb.textContent=ok?`⭕ 정답!  ${pair}`:`❌ ${pair}\n내가 쓴 답: ${shown}`;fb.className="fb "+(ok?"ok":"bad");
     act=nextId(id);if(act===undefined)act=null;
@@ -476,7 +506,7 @@ function renderKey(){
     app.append(sheet);
   }
 }
-function move(from,to){const [x]=words.splice(from,1);words.splice(to,0,x);save();render(to)}
+function move(from,to){pushH();const [x]=words.splice(from,1);words.splice(to,0,x);save();render(to)}
 function trow(i,rows){
   const w=words[i],r=h("div","t");rows[i]=r;
   r.ondragover=e=>e.preventDefault();
@@ -484,17 +514,17 @@ function trow(i,rows){
   const dg=h("span","drag","☰");dg.draggable=true;dg.title="끌어서 순서 바꾸기";
   dg.ondragstart=e=>{dragI=i;e.dataTransfer.effectAllowed="move";try{e.dataTransfer.setData("text/plain",String(i));e.dataTransfer.setDragImage(r,0,0)}catch(_){}};
   const ic=(t,l,fn)=>{const b=h("button","ic",t);b.type="button";b.title=l;b.setAttribute("aria-label",l);b.onclick=fn;return b};
-  const del=armBtn("✕","삭제?",()=>{words.splice(i,1);if(!words.length)words.push(blank());save();render()},"ic");
+  const del=armBtn("✕","삭제?",()=>{pushH();words.splice(i,1);if(!words.length)words.push(blank());save();render()},"ic");
   del.setAttribute("aria-label","삭제");
   const tb=h("div","tb");
   tb.append(dg,h("span","lbl",i+1),h("span","sp"),
     ic("▲","위로",()=>{if(i>0)move(i,i-1)}),
     ic("▼","아래로",()=>{if(i<words.length-1)move(i,i+1)}),
-    ic("＋","아래에 단어 추가",()=>{words.splice(i+1,0,blank());save();render(i+1)}),del);
+    ic("＋","아래에 단어 추가",()=>{pushH();words.splice(i+1,0,blank());save();render(i+1)}),del);
   const fld=(val,ph,fn,kind)=>{
     const x=h("input"),pl=kind==="en";x.value=val;x.placeholder=ph;x.setAttribute("aria-label",ph);noAuto(x);
     const sync=()=>{fn(x.value);save();showTags()};
-    const plus=()=>{x.value=x.value.replace(PLUSG,"");sync();words.splice(i+1,0,blank());save();render(i+1)};
+    const plus=()=>{pushH(editSnap||undefined);x.value=x.value.replace(PLUSG,"");sync();words.splice(i+1,0,blank());save();render(i+1)};
     x.oninput=()=>{if(pl&&PLUS.test(x.value)){plus();return}sync()};
     /* Enter: 영어 → 뜻 → 메모. 먼저 blur 해서 한글 조합을 끝내고 옮겨요 */
     onEnter(x,()=>{sync();const all=[...r.querySelectorAll("input")],k=all[all.indexOf(x)+1];x.blur();if(k)hop(k)});
@@ -577,8 +607,8 @@ function gridCard(){
     if(textBox(document.activeElement))document.activeElement.blur(); /* 아이패드는 버튼을 눌러도 칸에 남아 있어요 */
     const n=parse(d.map(row=>row.map(v=>v.replace(/\|/g,"/")).join("|")).join("\n"));
     if(!n.length){msg.textContent="영어 칸을 채워 주세요";return}
-    if(words.length===1&&!valid(words[0]))words=[];
-    words.push(...n);d=d.filter(r=>!r[0].trim()&&(r[1].trim()||r[2].trim()));while(d.length<5)d.push(["","",""]); /* 영어가 빈 줄은 남겨 둬요 */
+    pushH();if(words.length===1&&!valid(words[0]))words=[];
+    try{localStorage.removeItem("vocab_cleared")}catch(e){}words.push(...n);d=d.filter(r=>!r[0].trim()&&(r[1].trim()||r[2].trim()));while(d.length<5)d.push(["","",""]); /* 영어가 빈 줄은 남겨 둬요 */
     keep();save();render();
   };
   const rw=h("div","rw");rw.append(btn("줄 추가",()=>addRow(d.length,0)),btn("추가하기",add,"pri"));
@@ -593,8 +623,8 @@ function linkCard(){
 function renderTeacher(fi){
   const top=h("section","bar");
   top.append(h("span","lbl","단어 하나에 뜻 하나씩! 유의어도 각각 따로 적고, 뜻이 같으면 메모에 앞 글자가 자동으로 붙어요. 영어 칸에서 +를 누르면 아래에 새 단어가 생겨요."),
-    btn("단어 추가",()=>{words.push(blank());save();render(words.length-1)},"pri"),
-    armBtn("초기화 (전부 비우기)","정말 다 지울까요? ",()=>{words=[blank()];P.sets={};act=null;save();saveP();render()}));
+    sizeCtl(),btn("단어 추가",()=>{pushH();words.push(blank());save();render(words.length-1)},"pri"),
+    armBtn("초기화 (전부 비우기)","정말 다 지울까요? ",()=>{pushH();words=[blank()];P.sets={};act=null;try{localStorage.setItem("vocab_cleared","1")}catch(e){}save();saveP();render()}));
   app.append(top,linkCard(),gridCard());
   const rows=[];
   for(let g=0;g*SIZE<words.length;g++){
