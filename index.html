@@ -99,7 +99,7 @@ table.g{width:100%;border-collapse:collapse;table-layout:fixed}
 </head>
 <body>
 <div class="wrap">
-<header class="top"><div class="in"><span class="logo">🐼</span><div><h1>단어 시험</h1><div class="sub" id="st">입력하면 자동 저장돼요</div></div><div id="slot"></div></div></header>
+<header class="top"><div class="in"><span class="logo">🐼</span><div><h1>단어 시험</h1><div class="sub">버전 6</div><div class="sub" id="st">입력하면 자동 저장돼요</div></div><div id="slot"></div></div></header>
 <main id="app"></main>
 </div>
 <script>
@@ -181,26 +181,38 @@ const key=()=>P.group+"-"+P.lang;
 const isEnter=e=>e.key==="Enter"||e.code==="Enter"||e.code==="NumpadEnter";
 const noAuto=x=>{x.autocomplete="off";x.spellcheck=false;x.setAttribute("autocapitalize","none");x.setAttribute("autocorrect","off");x.setAttribute("enterkeyhint","next")};
 
-/* 한글 끝 글자가 다음 칸(다음 답)에 딸려오는 것 막기:
-   새 칸에서 처음 들어온 글자가 방금 그 글자(완성된 한글)면 지워요. 직접 치면 첫 입력은 자음 하나라서 걸리지 않아요 */
+/* 한글 끝 글자가 다음 칸(다음 답)에 딸려오는 것 막기
+   직접 '다'를 치면 ㄷ이 먼저 들어와요. ㄷ 없이 완성된 '다'가 바로 생기면 딸려온 글자라서 지워요 */
 let tail="",guard=null;
 const textBox=x=>x&&(x.tagName==="TEXTAREA"||(x.tagName==="INPUT"&&x.type==="text"));
-const arm=x=>{guard=/^[가-힣]$/.test(tail)?{x,base:x.value,ch:tail}:null};
+function strip(g){
+  const x=g.x,v=x.value,len=v.length-g.base.length;if(len<1)return false;
+  let i=0;while(i<g.base.length&&v[i]===g.base[i])i++;
+  if(v[i]!==g.ch)return false;
+  x.value=v.slice(0,i)+v.slice(i+1);x.setSelectionRange(i+len-1,i+len-1);
+  x.dispatchEvent(new Event("input",{bubbles:true}));return true;
+}
+function arm(x){
+  if(!/^[가-힣]$/.test(tail)){guard=null;return}
+  const g=guard={x,base:x.value,ch:tail,busy:false};
+  [0,60,200].forEach(t=>setTimeout(()=>{if(guard!==g||document.activeElement!==x||x.value.length!==g.base.length+1)return;g.busy=true;strip(g);g.busy=false},t));
+}
 document.addEventListener("focusout",e=>{if(textBox(e.target)){tail=e.target.value.slice(-1);guard=null}},true);
 document.addEventListener("focusin",e=>{if(textBox(e.target))arm(e.target)},true);
 document.addEventListener("input",e=>{
-  const g=guard,x=e.target;if(!g||g.x!==x)return;guard=null;
-  if(e.inputType==="insertFromPaste")return;
-  const v=x.value,len=v.length-g.base.length;if(len<1)return;
-  let i=0;while(i<g.base.length&&v[i]===g.base[i])i++;
-  if(v[i]!==g.ch)return;
-  x.value=v.slice(0,i)+v.slice(i+1);x.setSelectionRange(i+len-1,i+len-1);
+  const g=guard,x=e.target;if(!g||g.x!==x||g.busy)return;
+  if(e.inputType==="insertFromPaste"){guard=null;return}
+  if(x.value.length<=g.base.length)return; /* 지우기 단계는 계속 지켜봐요 */
+  g.busy=true;const cut=strip(g);g.busy=false;
+  if(!cut||x.value!==g.base)guard=null;
 },true);
 
-/* Enter: 한글 조합이 끝날 틈을 잠깐 준 뒤 실행 */
+/* Enter: 한글 조합이 끝난 뒤에 실행 */
 function onEnter(x,fn){
-  let last=0;
-  x.addEventListener("keydown",e=>{if(!isEnter(e))return;e.preventDefault();setTimeout(()=>{const t=Date.now();if(t-last<300)return;last=t;fn()},30)});
+  let last=0,wait=false;
+  const run=()=>{wait=false;const t=Date.now();if(t-last<300)return;last=t;fn()};
+  x.addEventListener("compositionend",()=>{if(wait)setTimeout(run,10)});
+  x.addEventListener("keydown",e=>{if(!isEnter(e))return;e.preventDefault();wait=true;setTimeout(()=>{if(wait)run()},e.isComposing?150:30)});
 }
 const PLUS=/[+＋]/,PLUSG=/[+＋]/g;
 document.addEventListener("keydown",e=>{
@@ -218,6 +230,7 @@ function open(fresh){
 }
 function setMode(m){mode=m;m==="student"?open():render()}
 function render(fi){
+  if(textBox(document.activeElement))document.activeElement.blur();
   slot.replaceChildren(seg([["student","학생"],["key","정답지"],["teacher","선생님"]],mode,setMode));
   app.replaceChildren();M=autoHints();
   mode==="student"?renderStudent():mode==="key"?renderKey():renderTeacher(fi);
@@ -279,12 +292,12 @@ function renderStudent(){
     const w=map.get(act),shown=inp.value,v=norm(shown);
     if(!v)return;
     const ok=(lang==="ko"?w.ko:[w.en]).map(norm).includes(v),id=act;
-    cur.ans[id]=shown;cur.st[id]=ok;saveP();paint(id);upd();
+    inp.blur();cur.ans[id]=shown;cur.st[id]=ok;saveP();paint(id);upd();
     const pair=w.en+" = "+w.ko.join(" / ");
     fb.textContent=ok?`⭕ 정답!  ${pair}`:`❌ ${pair}\n내가 쓴 답: ${shown}`;fb.className="fb "+(ok?"ok":"bad");
     act=nextId(id);if(act===undefined)act=null;
+    tail=shown.slice(-1);
     show(true);
-    if(act!=null){inp.blur();tail=shown.slice(-1);inp.focus();arm(inp)}
   };
   onEnter(inp,submit);form.onsubmit=e=>{e.preventDefault();submit()};
   app.append(card,sheet);
@@ -351,6 +364,7 @@ function gridCard(){
   const focus=(r,col)=>{const x=cell(r,col);if(!x)return;const a=document.activeElement;if(a&&a!==x)a.blur();x.focus();x.setSelectionRange(x.value.length,x.value.length)};
   const addRow=(at,col)=>{d.splice(at,0,["","",""]);keep();draw();focus(at,col||0)};
   const draw=()=>{
+    if(body.contains(document.activeElement))document.activeElement.blur();
     body.replaceChildren();
     d.forEach((row,r)=>{
       const tr=h("tr");tr.append(h("td","n",r+1));
