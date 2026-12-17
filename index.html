@@ -98,7 +98,8 @@ table.g{width:100%;border-collapse:collapse;table-layout:fixed}
 .say{border:0;background:none;padding:0 6px;font-size:.85rem;opacity:.4}
 .say:hover{opacity:1}
 .g input.warn{background:#fff1d6;box-shadow:inset 0 -3px 0 #e8a23d}
-.warns{font-size:.85rem;color:#a5683f;white-space:pre-line}
+.warns{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.warn1{border:0;border-radius:99px;background:#fff1d6;color:#a5683f;padding:4px 12px;font-size:.85rem;text-align:left}
 </style>
 </head>
 <body>
@@ -265,33 +266,46 @@ function hop(x){
 }
 
 /* ---- 검토 표시 ---- */
-const DICT={},MEAN={};
+const DICT={},MEAN={},WAIT={};
 const stem=t=>norm(t).replace(/(스럽게|스러운|하게|하는|하다|되다|되는|적인|적|한|된|다|의|은|는|을|를|인)$/,"");
 const same=(a,b)=>{const x=stem(a),y=stem(b);return !!x&&!!y&&(x===y||(Math.min(x.length,y.length)>1&&(x.includes(y)||y.includes(x))))};
 /* 인터넷이 될 때: 온라인 번역 사전의 뜻과 하나도 안 겹치면 표시해요 */
 function lookupMean(en,done){
   const k=en.trim().toLowerCase();
-  if(!/^[a-z][a-z '\-]+$/.test(k)||k in MEAN||!navigator.onLine)return;
-  MEAN[k]=null;
+  if(!/^[a-z][a-z '\-]+$/.test(k)||!navigator.onLine)return;
+  if(k in MEAN){if(MEAN[k]===null)WAIT[k].add(done);return}
+  MEAN[k]=null;WAIT[k]=new Set([done]);
   fetch("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ko&dt=t&dt=bd&q="+encodeURIComponent(k)).then(r=>r.json()).then(j=>{
     const list=((j&&j[1])||[]).flatMap(g=>g[1]||[]);const t=j&&j[0]&&j[0][0]&&j[0][0][0];if(t)list.unshift(t);
-    MEAN[k]=[...new Set(list)].filter(v=>/[가-힣]/.test(v));done();
+    MEAN[k]=[...new Set(list)].filter(v=>/[가-힣]/.test(v));WAIT[k].forEach(f=>f());delete WAIT[k];
   }).catch(()=>{delete MEAN[k]});
 }
-function issues(en,ko,prevKo){
+/* 오타와 밀려 쓴 것만 표시해요. near = 위아래 두 줄 [{no,en}] */
+function issues(en,ko,prevKo,near){
   const o=[];en=en.trim();ko=ko.trim();
   if(!en&&!ko)return o;
-  if(!en)o.push("영어가 비었어요");
-  if(/[ㄱ-ㅎㅏ-ㅣ가-힣]/.test(en))o.push("영어 칸에 한글이 있어요");
-  else if(en&&(/[^A-Za-z0-9 '’\-.,()~\/]/.test(en)||/([a-z])\1\1/i.test(en)))o.push("철자를 확인해요");
-  if(/[ㄱ-ㅎㅏ-ㅣ]/.test(ko))o.push("뜻에 자음·모음만 남았어요");
-  if(ko&&!/[가-힣ㄱ-ㅎ]/.test(ko))o.push("뜻 칸에 한글이 없어요");
-  const last=(prevKo||"").trim().slice(-1);
-  if(/[가-힣]/.test(last)&&ko.length>1&&ko[0]===last&&ko[1]!==" ")o.push(`윗줄 끝 글자 '${last}'가 붙었는지 확인해요`);
-  if(DICT[en.toLowerCase()]===false)o.push("사전에 없는 철자예요");
-  const m=MEAN[en.toLowerCase()];
-  if(m&&m.length&&/[가-힣]/.test(ko)&&!ko.split("/").some(a=>m.some(b=>same(a,b))))o.push(`뜻 확인: 사전에는 '${m.slice(0,3).join(", ")}' 쪽이에요`);
+  if(!en)o.push("밀려 씀: 영어가 비었어요");
+  if(/[ㄱ-ㅎㅏ-ㅣ가-힣]/.test(en))o.push("오타: 영어 칸에 한글이 있어요");
+  else if(/([a-z])\1\1/i.test(en)||DICT[en.toLowerCase()]===false)o.push("오타: 영어 철자를 확인해요");
+  if(/[ㄱ-ㅎㅏ-ㅣ]/.test(ko))o.push("오타: 뜻에 자음·모음만 남았어요");
+  const fits=(e,k)=>{const m=MEAN[e.trim().toLowerCase()];return !!m&&k.split("/").some(a=>m.some(b=>same(a,b)))};
+  if(en&&ko&&MEAN[en.toLowerCase()]&&!fits(en,ko)){
+    const hit=near.find(n=>n.en.trim()&&n.en.trim().toLowerCase()!==en.toLowerCase()&&fits(n.en,ko));
+    const last=(prevKo||"").trim().slice(-1);
+    if(hit)o.push(`밀려 씀: ${hit.no}번 ${hit.en.trim()}의 뜻 같아요`);
+    else if(last&&ko[0]===last&&fits(en,ko.slice(1)))o.push(`오타: 앞에 '${last}'가 붙었어요`);
+  }
   return o;
+}
+/* 표시를 누르면 지워요. 그 단어를 고치면 다시 검사해요 */
+const XK="vocab_dismissed_v1";let OFF={};
+try{OFF=JSON.parse(localStorage.getItem(XK))||{}}catch(e){}
+const flags=(en,ko,prevKo,near)=>issues(en,ko,prevKo,near).map(m=>({m,key:[en.trim(),ko.trim(),m].join("|")})).filter(f=>!OFF[f.key]);
+function warnBtn(text,f,done){
+  const b=h("button","warn1","⚠ "+text+"  ✕");b.type="button";b.title="누르면 표시를 지워요";
+  b.onpointerdown=e=>e.preventDefault();
+  b.onclick=()=>{OFF[f.key]=1;try{localStorage.setItem(XK,JSON.stringify(OFF))}catch(e){}done()};
+  return b;
 }
 /* 인터넷이 될 때만 영어 한 단어의 철자를 무료 사전에서 확인해요 */
 function lookup(en,done){
@@ -457,7 +471,11 @@ function trow(i,rows){
   const tf=h("div","tf");
   tf.append(fld(w.en,"영어 (단어 하나)",v=>w.en=v.trim(),"en"),fld(w.ko.join(" / "),"한국어 뜻 (여러 개는 /)",v=>{w.ko=lst(v,"/");if(!w.ko.length)w.ko=[""]},"ko"),fld(w.note,"메모",v=>w.note=v.trim(),"note"));
   const tag=h("div","memo");tag.dataset.auto=w.id;tag.hidden=!M.get(w.id);tag.textContent=M.get(w.id)?"자동 메모: "+M.get(w.id):"";const wn=h("div","warns"),prev=words[i-1];
-  const chk=()=>{const o=issues(w.en,w.ko.join(" / "),prev?prev.ko.join(" / "):"");wn.textContent=o.length?"⚠ "+o.join(", "):"";lookup(w.en,chk);if(w.ko.join("").trim())lookupMean(w.en,chk)};
+  const chk=()=>{
+    const near=[i-1,i+1,i-2,i+2].filter(k=>words[k]).map(k=>({no:k+1,en:words[k].en}));
+    wn.replaceChildren(...flags(w.en,w.ko.join(" / "),prev?prev.ko.join(" / "):"",near).map(f=>warnBtn(f.m,f,chk)));
+    lookup(w.en,chk);[w.en,...near.map(n=>n.en)].forEach(e=>lookupMean(e,chk));
+  };
   tf.addEventListener("focusout",()=>setTimeout(chk,0));chk();
   tb.insertBefore(sayBtn(w.en),tb.querySelector(".sp"));tb.querySelector(".say").onclick=e=>{const b=sayBtn(w.en);b.onclick(e)};
   r.append(tb,tf,tag,wn);return r;
@@ -476,12 +494,13 @@ function gridCard(){
   const check=()=>{
     const list=[];
     d.forEach((row,r)=>{
-      const o=issues(row[0],row[1],r?d[r-1][1]:"");
-      [0,1].forEach(col=>{const x=cell(r,col);if(x)x.classList.toggle("warn",o.some(m=>col===0?/영어|철자/.test(m):/뜻|윗줄/.test(m)))});
-      if(o.length)list.push(`⚠ ${r+1}번: ${o.join(", ")}`);
-      lookup(row[0],check);if(row[1].trim())lookupMean(row[0],check);
+      const near=[r-1,r+1,r-2,r+2].filter(k=>d[k]).map(k=>({no:k+1,en:d[k][0]}));
+      const o=flags(row[0],row[1],r?d[r-1][1]:"",near);
+      [0,1].forEach(col=>{const x=cell(r,col);if(x)x.classList.toggle("warn",o.some(f=>col===0?/영어/.test(f.m):!/영어/.test(f.m)))});
+      o.forEach(f=>list.push(warnBtn(`${r+1}번 ${f.m}`,f,check)));
+      lookup(row[0],check);lookupMean(row[0],check);
     });
-    warns.textContent=list.join("\n");
+    warns.replaceChildren(...list);
   };
   const draw=()=>{
     if(body.contains(document.activeElement))document.activeElement.blur();
