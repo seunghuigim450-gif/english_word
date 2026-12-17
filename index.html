@@ -170,7 +170,7 @@ const localSave=()=>{try{localStorage.setItem(KEY,JSON.stringify(words))}catch(e
 localSave();
 try{["vocab_words_v1","vocab_words_v2","vocab_progress_v1","vocab_progress_v2","vocab_progress_v3","vocab_api_key","vocab_sync_v1"].forEach(k=>localStorage.removeItem(k))}catch(e){}
 
-const save=()=>{localSave();flash()};
+const save=()=>{localSave();if(!applying){localT=Date.now();lss(LT,String(localT));queuePush()}flash()};
 
 /* ---- 링크 복사: 단어가 링크 안에 들어 있어요 ---- */
 const toB64=u=>{let s="";for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode(...u.subarray(i,i+8192));return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")};
@@ -214,6 +214,83 @@ function undo(){
   try{o.c?localStorage.setItem("vocab_cleared","1"):localStorage.removeItem("vocab_cleared")}catch(e){}
   act=null;save();saveP();mode==="student"?open():render();
 }
+
+/* ---- 기기끼리 단어 맞추기 (GitHub Gist) ----
+   토큰을 넣으면 단어를 내 비공개 Gist에 올리고, 다른 기기에서 불러와요. 나중에 고친 쪽이 이겨요. */
+const GK="vocab_gh_token",GI="vocab_gist_id",LT="vocab_local_t",DESC="단어 시험 동기화",FN="words.json";
+const lsg=k=>{try{return localStorage.getItem(k)}catch(e){return null}},lss=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}},lsd=k=>{try{localStorage.removeItem(k)}catch(e){}};
+let localT=+lsg(LT)||0,syncing=false,applying=false,pushTimer=null,syncMsg="",syncNote=null,lastSync=0;
+const connected=()=>!!lsg(GK);
+const clock=()=>new Date().toLocaleTimeString("ko-KR",{hour:"2-digit",minute:"2-digit"});
+function setMsg(m){syncMsg=m;if(syncNote&&syncNote.isConnected)syncNote.textContent=m}
+async function gh(path,opt){
+  opt=opt||{};const hd={"Accept":"application/vnd.github+json","Authorization":"Bearer "+lsg(GK)};
+  if(opt.body)hd["Content-Type"]="application/json";
+  const r=await fetch("https://api.github.com"+path,{method:opt.method||"GET",headers:hd,body:opt.body});
+  if(!r.ok){const e=new Error("HTTP "+r.status);e.status=r.status;throw e}
+  return r.json();
+}
+const payload=()=>JSON.stringify({v:1,t:localT,words:words.filter(valid).map(w=>({id:w.id,en:w.en,ko:w.ko,note:w.note}))});
+const brief=l=>JSON.stringify(l.filter(valid).map(w=>[w.en,w.ko,w.note]));
+async function findGist(){
+  for(let p=1;p<=3;p++){
+    const l=await gh("/gists?per_page=100&page="+p);
+    const g=l.find(x=>x.description===DESC&&x.files&&x.files[FN]);
+    if(g)return g.id;
+    if(l.length<100)break;
+  }
+  return null;
+}
+async function readGist(id){
+  const g=await gh("/gists/"+id),f=g.files&&g.files[FN];
+  if(!f)return null;
+  let c=f.content;if(f.truncated){c=await (await fetch(f.raw_url)).text()}
+  return JSON.parse(c);
+}
+async function pushNow(){
+  let id=lsg(GI);
+  const files={[FN]:{content:payload()}};
+  if(id){
+    try{await gh("/gists/"+id,{method:"PATCH",body:JSON.stringify({description:DESC,files})})}
+    catch(e){if(e.status!==404)throw e;lsd(GI);id=null}
+  }
+  if(!id){const g=await gh("/gists",{method:"POST",body:JSON.stringify({description:DESC,public:false,files})});lss(GI,g.id)}
+}
+function applyRemote(r){
+  pushH();applying=true;
+  words=r.words.map(norm1);
+  if(!words.some(valid)){words=[blank()];lss("vocab_cleared","1")}else lsd("vocab_cleared");
+  localT=r.t||0;lss(LT,String(localT));localSave();applying=false;
+  mode==="student"?open():render();
+}
+const typing=()=>{const a=document.activeElement;return !!a&&textBox(a)&&(mode==="teacher"||a.value!=="")};
+async function syncNow(manual){
+  if(!connected()||syncing)return;
+  syncing=true;if(manual)setMsg("동기화 중…");
+  try{
+    let id=lsg(GI),first=false;
+    if(!id){id=await findGist();if(id){lss(GI,id);first=true}}
+    if(!id){localT=Date.now();lss(LT,String(localT));await pushNow();setMsg("올렸어요 ✨ "+clock());return}
+    const r=await readGist(id);
+    if(!r||!Array.isArray(r.words)){localT=Date.now();lss(LT,String(localT));await pushNow();setMsg("올렸어요 ✨ "+clock());return}
+    const rt=r.t||0,mine=words.filter(valid);
+    if(first&&mine.length&&brief(mine)!==brief(r.words.map(norm1))){
+      if(confirm(`클라우드에 단어 ${r.words.length}개가 이미 있어요.\n확인: 클라우드 단어를 불러와요\n취소: 지금 단어 ${mine.length}개로 덮어써요`))applyRemote(r);
+      else{localT=Date.now();lss(LT,String(localT));await pushNow()}
+    }
+    else if(rt>localT){if(typing()){setMsg("다른 기기의 변화가 있어요. 입력을 마치면 가져와요");return}applyRemote(r)}
+    else if(localT>rt)await pushNow();
+    lastSync=Date.now();setMsg("동기화됨 ✅ "+clock());
+  }catch(e){
+    if(e.status===401){lsd(GK);lsd(GI);setMsg("토큰이 올바르지 않아요. 다시 만들어 붙여넣어 주세요.");if(mode==="teacher"&&!typing())render()}
+    else if(e.status===403||e.status===404)setMsg("권한 문제예요. 토큰에 gist 권한이 있는지 확인해 주세요.");
+    else setMsg("인터넷이 안 돼서 나중에 다시 시도해요 (이 기기에는 저장돼 있어요)");
+  }finally{syncing=false}
+}
+const queuePush=()=>{if(!connected())return;clearTimeout(pushTimer);pushTimer=setTimeout(()=>syncNow(),3000)};
+const pull=()=>{if(document.visibilityState==="visible"&&Date.now()-lastSync>8000)syncNow()};
+document.addEventListener("visibilitychange",pull);addEventListener("online",pull);addEventListener("focus",pull);
+setInterval(()=>{if(document.visibilityState==="visible")syncNow()},30000);
 document.addEventListener("focusin",e=>{if(mode==="teacher"&&textBox(e.target))editSnap=snap()},true);
 document.addEventListener("focusout",e=>{if(editSnap&&textBox(e.target)){const a=editSnap;editSnap=null;setTimeout(()=>{if(snap()!==a)pushH(a)},0)}},true);
 const app=document.getElementById("app"),slot=document.getElementById("slot");
@@ -620,12 +697,26 @@ function linkCard(){
   c.append(h("div","gh jua","🔗 단어 링크"),msg,btn("🔗 링크 복사",async()=>{if(!words.some(valid)){msg.textContent="먼저 단어를 넣어 주세요";return}copy(await makeLink(),msg)},"pri"));
   return c;
 }
+function syncCard(){
+  const c=h("section","card"),msg=h("div","lbl",syncMsg);syncNote=msg;
+  c.append(h("div","gh jua","☁ 기기끼리 단어 맞추기"));
+  if(!connected()){
+    const i=h("input","kf");i.type="password";i.placeholder="GitHub 토큰 (ghp_로 시작)";i.autocomplete="off";i.setAttribute("aria-label","GitHub 토큰");
+    c.append(h("div","lbl","GitHub 토큰(gist 권한)을 붙여넣고 '연결'을 누르면, 같은 토큰을 넣은 기기끼리 단어가 자동으로 맞춰져요."),i,
+      btn("연결",()=>{const t=i.value.trim();if(!t)return;lss(GK,t);lsd(GI);i.value="";render();syncNow(true)},"pri"),msg);
+  }else{
+    const rw=h("div","rw");
+    rw.append(btn("지금 동기화",()=>syncNow(true)),armBtn("연결 끊기","정말 끊을까요?",()=>{lsd(GK);lsd(GI);setMsg("");render()}));
+    c.append(h("div","lbl","연결됨 ✅ 단어를 고치면 몇 초 뒤 자동으로 올라가고, 다른 기기에서는 앱을 열 때 받아와요."),rw,msg);
+  }
+  return c;
+}
 function renderTeacher(fi){
   const top=h("section","bar");
   top.append(h("span","lbl","단어 하나에 뜻 하나씩! 유의어도 각각 따로 적고, 뜻이 같으면 메모에 앞 글자가 자동으로 붙어요. 영어 칸에서 +를 누르면 아래에 새 단어가 생겨요."),
     sizeCtl(),btn("단어 추가",()=>{pushH();words.push(blank());save();render(words.length-1)},"pri"),
     armBtn("초기화 (전부 비우기)","정말 다 지울까요? ",()=>{pushH();words=[blank()];P.sets={};act=null;try{localStorage.setItem("vocab_cleared","1")}catch(e){}save();saveP();render()}));
-  app.append(top,linkCard(),gridCard());
+  app.append(top,syncCard(),linkCard(),gridCard());
   const rows=[];
   for(let g=0;g*SIZE<words.length;g++){
     app.append(h("div","gh jua",`그룹 ${g+1}`));
@@ -635,7 +726,7 @@ function renderTeacher(fi){
   }
   if(fi!=null&&rows[fi]){const f=rows[fi].querySelector("input");f.focus();rows[fi].scrollIntoView({block:"center"})}
 }
-open();loadLink().then(()=>open());
+open();loadLink().then(()=>open()).then(()=>{if(connected())syncNow()});
 addEventListener("hashchange",()=>loadLink().then(()=>open()));
 </script>
 <script>
